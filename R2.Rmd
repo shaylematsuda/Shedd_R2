@@ -1,0 +1,298 @@
+---
+title: "R2"
+output: html_document
+date: "2025-10-05"
+editor_options: 
+  chunk_output_type: console
+---
+
+R2 Microbiome
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+load("R2_nano_phyloseq.RData")
+
+library(plyr) 
+library(dplyr)
+library(ggplot2)
+library(ggpubr)
+library(lmerTest)
+library(car)
+library(emmeans)
+library(gridExtra)
+library(multcomp)
+library(reshape)
+library(factoextra)
+library(reshape2)
+library(vegan) 
+library(pairwiseAdonis)
+library("scales")
+packageVersion("scales")
+library(RColorBrewer)
+library(colorRamps)
+library(devtools)
+library(phyloseq)
+library(readr)
+library(vegan)
+library(ape)
+library(geosphere)
+library(ade4)
+library(microbiome)  
+library(knitr)
+library(tidyverse)
+qiimedata #phylo obj
+
+
+```
+
+```{r}
+samdata <- as(sample_data(R2_nano_data), "data.frame") #look at samp data
+
+R2.rel  = transform_sample_counts(R2_nano_data, function(x) x / sum(x) )  #save as RELA DIVs
+R2.rel = prune_taxa(taxa_sums(R2.rel) > 0, R2.rel) 
+
+R2.rel<-subset_samples(R2.rel, Sample.ID!= "NTC0911")
+R2_nano_data<-subset_samples(R2_nano_data, Sample.ID!= "NTC0911")
+
+
+#make unifrac matrix
+R2.rel.wu <- phyloseq::distance(R2.rel, method = "wunifrac")
+samp.df <- as(sample_data(R2.rel), "data.frame") #sample df
+samp.df$fresh_influx<-as.factor(samp.df$fresh_influx)
+samp.df$chlorine<-as.factor(samp.df$chlorine)
+samp.df$metals<-as.factor(samp.df$metals)
+samp.df$Month<-as.factor(samp.df$Month)
+
+
+#adonis 
+set.seed(30)
+adonis2(R2.rel.wu ~ fresh_influx, data = samp.df) #p=0.387
+
+set.seed(30)
+adonis2(R2.rel.wu ~ chlorine, data = samp.df) #p=0.001
+
+set.seed(30)
+adonis2(R2.rel.wu ~ metals, data = samp.df) #p=0.026
+
+set.seed(30)
+adonis2(R2.rel.wu ~ Month, data = samp.df) #p=0.001
+
+#nmds
+unifrac.all <- ordinate(R2.rel, method="NMDS", "unifrac",weighted=TRUE, set.seed(30)) 
+stressplot(unifrac.all)
+scores.ord.u_RelA_stats<-as.data.frame(cbind(vegan::scores(unifrac.all, display="sites")))  
+     unifrac.all.sd <- as(sample_data(R2.rel), "data.frame") #sample df
+
+scores.ord.u_RelA_stats$fresh_influx <- unifrac.all.sd$fresh_influx
+scores.ord.u_RelA_stats$chlorine <- unifrac.all.sd$chlorine
+scores.ord.u_RelA_stats$metals <- unifrac.all.sd$metals
+scores.ord.u_RelA_stats$Month <- unifrac.all.sd$Month
+
+#plot 
+scores.ord.u_RelA_stats$Month <- as.numeric(as.factor(scores.ord.u_RelA_stats$Month))
+
+hulls <- scores.ord.u_RelA_stats %>%
+  group_by(Month) %>%
+  slice(chull(NMDS1, NMDS2))
+
+p.month <- ggplot(scores.ord.u_RelA_stats, aes(x = NMDS1, y = NMDS2)) +
+  geom_polygon(data = hulls, aes(fill = Month, group = Month), alpha = 0.25, color = NA) +
+  geom_point(aes(color = Month), size = 4) +
+  scale_color_viridis_c(option = "plasma", direction = 1) +   # nice sequential gradient
+  scale_fill_viridis_c(option = "plasma", direction = 1) +
+  ggtitle("Microbial communities in R2 - NMDS") +
+  theme_classic(base_size = 12)
+p.month
+
+ggsave(filename = "Figures/month.jpg", plot = p.month, width = 12, height = 6, units = "in")
+
+scores.ord.u_RelA_stats$Month <- factor(scores.ord.u_RelA_stats$Month,
+                                        levels = c("Jan","Feb","Mar","Apr","May","Jun",
+                                                   "Jul","Aug","Sep","Oct","Nov","Dec"))
+
+# Then use discrete viridis scales
+scale_color_viridis_d(option="plasma", direction=1) +
+scale_fill_viridis_d(option="plasma", direction=1)
+
+
+#by metals
+p.metals<-ggplot(scores.ord.u_RelA_stats, aes(x = NMDS1, y = NMDS2)) + 
+  geom_point(aes(colour = metals, shape=metals), size = 4) +
+  scale_color_manual(values = c("gray","red" )) +
+  stat_ellipse(aes(x = NMDS1, y = NMDS2, colour = metals), linetype = 2) +
+  ggtitle("Microbial communities in R2 by Metals - NMDS") +
+  theme_classic();p.metals
+ggsave(filename = "Figures/metals.jpg", plot = p.metals, width = 12, height = 6, units = "in")
+
+#by chlorine
+p.chlorine<-ggplot(scores.ord.u_RelA_stats, aes(x = NMDS1, y = NMDS2)) + 
+  geom_point(aes(colour = chlorine, shape=chlorine), size = 4) +
+  scale_color_manual(values = c("gray",  "orange")) +
+  stat_ellipse(aes(x = NMDS1, y = NMDS2, colour = chlorine), linetype = 2) +
+  ggtitle("Microbial communities in R2 by chlorine - NMDS") +
+  theme_classic();p.chlorine
+ggsave(filename = "Figures/chlorine.jpg", plot = p.chlorine, width = 12, height = 6, units = "in")
+
+#by freshwater
+p.fresh_influx<-ggplot(scores.ord.u_RelA_stats, aes(x = NMDS1, y = NMDS2)) + 
+  geom_point(aes(colour = fresh_influx), size = 4) +
+  #scale_color_manual(values = c("darkblue","gray",  "red","gray")) +
+  stat_ellipse(aes(x = NMDS1, y = NMDS2, colour = fresh_influx), linetype = 2) +
+  ggtitle("Microbial communities in R2 by fresh_influx - NMDS") +
+  theme_classic();p.fresh_influx
+ggsave(filename = "Figures/fresh_influx.jpg", plot = p.fresh_influx, width = 12, height = 6, units = "in")
+```
+Not working
+```{r}
+#family#### Right now Rank5 is family in Frank's metadata. 
+R2.fam <- R2_nano_data %>% 
+  tax_glom(taxrank = "Rank5", NArm = FALSE) %>% 
+  transform_sample_counts(function(x) {x/sum(x)} ) 
+  
+  Bac.fam.melt.all <- psmelt(R2.fam)
+  
+  Bac.fam.avg <- Bac.fam.melt.all %>%
+  group_by(fresh_influx, Month) %>%
+  summarize(Avg_Abundance = mean(Abundance, na.rm = TRUE))
+  
+  Bac.fam.prop <- Bac.fam.avg %>%
+  group_by(fresh_influx, Month) %>%
+  mutate(Prop_Abundance = Avg_Abundance / sum(Avg_Abundance))
+
+  a<-ggplot(Bac.fam.prop, aes(x = fresh_influx, y = Prop_Abundance, fill = Rank5)) +
+  geom_bar(stat = "identity", position = "fill") +  # "fill" ensures the bars sum to 100%
+  ylab("Proportion of Abundance") +
+  xlab("") +
+  scale_y_continuous(labels = scales::percent) +  # Convert y-axis to percentage
+   theme(legend.position = "none",            # Hide the legend
+        axis.text.x = element_text(angle = 90, hjust = 1, face = "italic"),  # Italicize x-axis labels
+        panel.background = element_blank(),    # Remove the gray panel background
+        plot.background = element_blank(),     # Remove the gray plot background
+        panel.grid.major = element_line(color = "grey80"),  # Retain major grid lines
+        panel.grid.minor = element_line(color = "grey90")) + # Retain minor
+  ggtitle("Proportional Microbiome Family Abundance by Coral Species");a  # Add plot title
+  ggsave("Figures/initial_bar_species.jpg", plot = a, width = 8, height = 6)
+```
+Nitrosopumilus 
+df R2.rel
+```{r}
+# Subset only Nitrosopumilus
+nitro_ps <- subset_taxa(R2.rel, Genus == "g__Candidatus_Nitrosopumilus")
+
+# Aggregate by sample (summing counts if needed)
+nitro_df <- psmelt(nitro_ps)
+
+nitro_df$Date <- as.Date(nitro_df$Date, format = "%m/%d/%y")
+
+nitro_summary <- nitro_df %>%
+  group_by(Sample, Date) %>%
+  summarize(mean_abundance = mean(Abundance, na.rm = TRUE), .groups = "drop")
+
+ggplot(nitro_summary, aes(x = Date, y = mean_abundance)) +
+  geom_line(color="green", size = 1) +
+  geom_point(color="green",size = 2) +
+  labs(
+    title = "Nitrosopumilus abundance over time by sample",
+    x = "Date",
+    y = "Mean Relative Abundance"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+Only taxa of interest
+```{r}
+
+library(phyloseq)
+library(dplyr)
+library(ggplot2)
+
+# Subset only selected genera
+multi_ps <- subset_taxa(R2.rel, Genus %in% c("g__Candidatus_Nitrosopumilus", "g__Blastopirellula", "g__Marinicaulis", "g__Tenacibaculum", "g__Cetobacterium"))
+
+# Melt to long data frame
+multi_df <- psmelt(multi_ps)
+
+# Convert date
+multi_df$Date <- as.Date(multi_df$Date, format = "%m/%d/%y")
+
+# Summarize mean abundance by sample, date, and genus
+multi_summary <- multi_df %>%
+  group_by(Genus, Sample, Date) %>%
+  summarize(mean_abundance = mean(Abundance, na.rm = TRUE), .groups = "drop")
+
+# Plot all genera on one figure
+ggplot(multi_summary, aes(x = Date, y = mean_abundance, color = Genus, group = Genus)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  labs(
+    title = "Abundance of selected genera over time by sample",
+    x = "Date",
+    y = "Mean Relative Abundance"
+  ) +
+  scale_x_date(
+    date_breaks = "1 month",       # one tick per month
+    date_labels = "%b 15"          # show as 'Jan 15', 'Feb 15', etc.
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.title = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)  # rotate for readability
+  )
+
+library(lubridate)
+
+# Get the range of your data
+date_seq <- seq(min(multi_summary$Date), max(multi_summary$Date), by = "month")
+
+# Shift to the 15th of each month
+vlines <- as.Date(format(date_seq, "%Y-%m-15"))
+
+p<-ggplot(multi_summary, aes(x = Date, y = mean_abundance, color = Genus, group = Genus)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  # Add vertical lines for the 15th of each month
+  #geom_vline(xintercept = vlines, color = "gray80", linetype = "dotted", linewidth = 0.4) +
+  labs(
+    title = "Abundance of selected genera over time by sample",
+    x = "Date",
+    y = "Mean Relative Abundance"
+  ) +
+  scale_x_date(
+    date_breaks = "1 month",
+    date_labels = "%b"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.title = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+
+#facet
+ggplot(multi_summary, aes(x = Date, y = mean_abundance)) +
+  geom_vline(xintercept = vlines, color = "gray85", linetype = "dotted", linewidth = 0.4) +
+  geom_line(color = Genus, size = 1) +
+  geom_point( size = 2) +
+  facet_wrap(~ Genus, scales = "free_y") +  # each genus gets its own panel
+  scale_x_date(
+    date_breaks = "1 month",
+    date_labels = "%b"
+  ) +
+  labs(
+    title = "Abundance of selected genera over time by sample",
+    x = "Date",
+    y = "Mean Relative Abundance"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )+
+facet_wrap(~ Genus, ncol = 1, scales = "free_y")
+
+
+```
+
